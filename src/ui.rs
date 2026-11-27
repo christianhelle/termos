@@ -399,12 +399,9 @@ fn draw_code(
     let gutter = editor.number_width();
     let numbered: Vec<Line> = lines
         .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let number = Span::styled(
-                format!("{:>gutter$} ", index + 1),
-                Style::new().fg(Color::DarkGray),
-            );
+        .zip(gutter_numbers(editor))
+        .map(|(line, number)| {
+            let number = Span::styled(number, Style::new().fg(Color::DarkGray));
             let mut spans = vec![number];
             spans.extend(highlight(line).spans);
             Line::from(spans)
@@ -437,6 +434,15 @@ fn draw_code(
         let y = area.y + 1 + u16::try_from(row - scroll).unwrap_or(u16::MAX);
         frame.set_cursor_position((x.min(area.right().saturating_sub(2)), y));
     }
+}
+
+/// The number down the left of an editor for one of its lines, right-aligned
+/// with a space after it, as wide as the widest line number.
+fn gutter_numbers(editor: &Editor) -> Vec<String> {
+    let width = editor.number_width();
+    (1..=editor.lines().len())
+        .map(|number| format!("{number:>width$} "))
+        .collect()
 }
 
 /// Where the text of a pane drawn by [`draw_code`] shows: inside its borders,
@@ -2096,6 +2102,26 @@ mod tests {
         state.results = (0..40).map(|i| json!({ "id": format!("c-{i}") })).collect();
 
         assert!(thumb(&screen(&state)), "{}", screen(&state).join("\n"));
+    }
+
+    #[test]
+    fn gutter_numbers_pad_every_number_to_the_widest() {
+        let mut editor = Editor::default();
+        let text: Vec<String> = (1..=100).map(|n| format!("-- {n}")).collect();
+        editor.set_text(&text.join("\n"));
+
+        let numbers = gutter_numbers(&editor);
+
+        // 100 lines make three digits, and a space after them
+        let width = editor.number_width() + 1;
+        assert_eq!(width, 4);
+        assert_eq!(numbers.len(), 100);
+        assert!(
+            numbers.iter().all(|number| number.chars().count() == width),
+            "{numbers:?}"
+        );
+        assert_eq!(numbers[0], "  1 ");
+        assert_eq!(numbers[99], "100 ");
     }
 
     #[test]
