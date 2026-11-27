@@ -399,7 +399,7 @@ fn draw_code(
     let gutter = editor.number_width();
     let numbered: Vec<Line> = lines
         .iter()
-        .zip(gutter_numbers(editor))
+        .zip(gutter_numbers(editor, focused))
         .map(|(line, number)| {
             let number = Span::styled(number, Style::new().fg(Color::DarkGray));
             let mut spans = vec![number];
@@ -436,11 +436,27 @@ fn draw_code(
     }
 }
 
-/// The number down the left of an editor for one of its lines, right-aligned
-/// with a space after it, as wide as the widest line number.
-fn gutter_numbers(editor: &Editor) -> Vec<String> {
+/// The number down the left of an editor for one of its lines: its own number
+/// on the cursor's line, and otherwise how many lines away from it.
+fn line_number(editor: &Editor, row: usize) -> usize {
+    let (cursor, _) = editor.cursor();
+    match row {
+        row if row == cursor => row + 1,
+        row => row.abs_diff(cursor),
+    }
+}
+
+/// The numbers down the left of an editor, right-aligned with a space after
+/// them and as wide as the widest line number. While the pane has the focus
+/// they read relative to the cursor, which shows its own number; otherwise
+/// every line shows its own number.
+fn gutter_numbers(editor: &Editor, focused: bool) -> Vec<String> {
     let width = editor.number_width();
-    (1..=editor.lines().len())
+    (0..editor.lines().len())
+        .map(|row| match focused {
+            true => line_number(editor, row),
+            false => row + 1,
+        })
         .map(|number| format!("{number:>width$} "))
         .collect()
 }
@@ -1409,14 +1425,16 @@ mod tests {
         press(&mut state, KeyCode::Tab);
         let computed = screen(&state);
 
+        // The cursor is on the first line, so the numbers count away from it
         assert!(shows(&indexing, " 1 {"), "{}", indexing.join("\n"));
         assert!(
-            shows(&indexing, r#" 2   "automatic": true"#),
+            shows(&indexing, r#" 1   "automatic": true"#),
             "{}",
             indexing.join("\n")
         );
+        assert!(shows(&indexing, " 2 }"), "{}", indexing.join("\n"));
         assert!(
-            shows(&computed, r#" 3     "name": "cp""#),
+            shows(&computed, r#" 2     "name": "cp""#),
             "{}",
             computed.join("\n")
         );
@@ -2110,7 +2128,7 @@ mod tests {
         let text: Vec<String> = (1..=100).map(|n| format!("-- {n}")).collect();
         editor.set_text(&text.join("\n"));
 
-        let numbers = gutter_numbers(&editor);
+        let numbers = gutter_numbers(&editor, false);
 
         // 100 lines make three digits, and a space after them
         let width = editor.number_width() + 1;
@@ -2122,6 +2140,61 @@ mod tests {
         );
         assert_eq!(numbers[0], "  1 ");
         assert_eq!(numbers[99], "100 ");
+    }
+
+    /// Six lines of JSON with the cursor on the third, focused and unfocused.
+    fn numbered_document() -> AppState {
+        let mut state = with_results();
+        state.results[0] = json!({ "a": 1, "b": 2, "c": 3, "d": 4 });
+        state.sync_document();
+        state.focus = Focus::Document;
+        state.document.move_to(2, 0);
+        state
+    }
+
+    /// The line numbers down the left of the document pane, top to bottom.
+    fn document_numbers(state: &AppState) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let document = panes(buffer.area, Mode::Browse, false, None).document;
+        // The numbers, and the space after them
+        let width = state.document.number_width() + 1;
+        let width = u16::try_from(width).unwrap_or(u16::MAX);
+        (document.y + 1..document.bottom() - 1)
+            .map(|y| {
+                (document.x + 1..document.x + 1 + width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_focused_document_numbers_the_lines_around_the_cursor() {
+        let state = numbered_document();
+
+        let numbers = document_numbers(&state);
+
+        assert_eq!(
+            numbers[..6],
+            [" 2 ", " 1 ", " 3 ", " 1 ", " 2 ", " 3 "],
+            "{numbers:?}"
+        );
+    }
+
+    #[test]
+    fn an_unfocused_document_numbers_its_lines_as_they_are() {
+        let mut state = numbered_document();
+        state.focus = Focus::Results;
+
+        let numbers = document_numbers(&state);
+
+        assert_eq!(
+            numbers[..6],
+            [" 1 ", " 2 ", " 3 ", " 4 ", " 5 ", " 6 "],
+            "{numbers:?}"
+        );
     }
 
     #[test]
