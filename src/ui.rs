@@ -397,17 +397,22 @@ fn draw_code(
 ) {
     let lines = editor.lines();
     let gutter = editor.number_width();
+    let (row, column) = editor.cursor();
     let numbered: Vec<Line> = lines
         .iter()
         .zip(gutter_numbers(editor, focused))
-        .map(|(line, number)| {
-            let number = Span::styled(number, Style::new().fg(Color::DarkGray));
-            let mut spans = vec![number];
+        .enumerate()
+        .map(|(index, (line, number))| {
+            // The cursor's own number is picked out while the cursor shows
+            let style = match focused && index == row {
+                true => Style::new().add_modifier(Modifier::BOLD),
+                false => Style::new().fg(Color::DarkGray),
+            };
+            let mut spans = vec![Span::styled(number, style)];
             spans.extend(highlight(line).spans);
             Line::from(spans)
         })
         .collect();
-    let (row, column) = editor.cursor();
     let scroll = editor.scroll(usize::from(area.height.saturating_sub(2)));
     let block = if focused {
         block.title(mode_badge(editor.vim.mode).right_aligned())
@@ -2195,6 +2200,26 @@ mod tests {
             [" 1 ", " 2 ", " 3 ", " 4 ", " 5 ", " 6 "],
             "{numbers:?}"
         );
+    }
+
+    #[test]
+    fn the_cursor_line_number_is_bold_and_the_others_are_grey() {
+        let state = numbered_document();
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let document = panes(buffer.area, Mode::Browse, false, None).document;
+        // Inside the borders, the column the first digit of a number is in
+        let x = document.x + 1;
+        // The cursor is on the third line
+        let cursor = &buffer[(x, document.y + 1 + 2)];
+        let other = &buffer[(x, document.y + 1)];
+
+        assert!(cursor.modifier.contains(Modifier::BOLD), "{cursor:?}");
+        assert_eq!(cursor.fg, Color::Reset);
+        assert!(!other.modifier.contains(Modifier::BOLD), "{other:?}");
+        assert_eq!(other.fg, Color::DarkGray);
     }
 
     #[test]
